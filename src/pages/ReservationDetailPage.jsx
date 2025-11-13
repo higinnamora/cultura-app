@@ -1,16 +1,21 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useState, useRef } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
 import * as api from '../services/api';
-import ConfirmationModal from '../components/ConfirmationModal'; // <--- 1. Importamos el Modal
+import ConfirmationModal from '../components/ConfirmationModal';
+import html2canvas from 'html2canvas'; // Librería para captura
+import jsPDF from 'jspdf'; // Librería para PDF
 
 const ReservationDetailPage = () => {
   const { id } = useParams();
   const [reservation, setReservation] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [isDownloading, setIsDownloading] = useState(false); // Estado para el botón de carga
   const navigate = useNavigate();
 
-  // 2. Nuevo estado para controlar si el modal está abierto o cerrado
+  // Referencia al elemento que queremos convertir en PDF
+  const ticketRef = useRef();
+
   const [isModalOpen, setIsModalOpen] = useState(false);
 
   useEffect(() => {
@@ -21,20 +26,48 @@ const ReservationDetailPage = () => {
       .finally(() => setLoading(false));
   }, [id]);
 
-  // 3. Función que solo abre el modal (ya no cancela directamente)
-  const handleCancelClick = () => {
-    setIsModalOpen(true);
-  };
+  const handleCancelClick = () => setIsModalOpen(true);
 
-  // 4. Función que ejecuta la cancelación REAL (se pasa al botón "Sí" del modal)
   const confirmCancellation = async () => {
     try {
       await api.cancelReservation(reservation.id);
-      setIsModalOpen(false); // Cerramos el modal
-      navigate('/dashboard'); // Redirigimos
+      setIsModalOpen(false);
+      navigate('/dashboard');
     } catch (err) {
       setError(err.message);
       setIsModalOpen(false);
+    }
+  };
+
+  // --- FUNCIÓN GENERAR PDF ---
+  const handleDownloadPDF = async () => {
+    const element = ticketRef.current;
+    if (!element) return;
+
+    setIsDownloading(true);
+    try {
+      // 1. Capturamos el elemento como imagen de alta calidad
+      const canvas = await html2canvas(element, {
+        scale: 2, // Mejora la resolución
+        useCORS: true, // Permite imágenes externas si las hubiera
+        backgroundColor: '#ffffff',
+      });
+
+      // 2. Configuramos el PDF
+      const imgData = canvas.toDataURL('image/png');
+      const pdf = new jsPDF('p', 'mm', 'a4');
+
+      const pdfWidth = pdf.internal.pageSize.getWidth();
+      const pdfHeight = (canvas.height * pdfWidth) / canvas.width;
+
+      // 3. Añadimos la imagen al PDF
+      pdf.addImage(imgData, 'PNG', 0, 20, pdfWidth, pdfHeight); // 20mm de margen superior
+      pdf.save(`Ticket-CulturaApp-${reservation.id}.pdf`);
+    } catch (error) {
+      console.error('Error al generar PDF:', error);
+      alert('Hubo un error al generar el ticket.');
+    } finally {
+      setIsDownloading(false);
     }
   };
 
@@ -60,17 +93,14 @@ const ReservationDetailPage = () => {
 
   return (
     <div className="max-w-3xl mx-auto relative">
-      {' '}
-      {/* relative para contexto de z-index si fuera necesario */}
-      {/* --- AQUÍ INSERTAMOS EL MODAL --- */}
       <ConfirmationModal
         isOpen={isModalOpen}
-        onClose={() => setIsModalOpen(false)} // Botón Cancelar o click afuera
-        onConfirm={confirmCancellation} // Botón Sí
+        onClose={() => setIsModalOpen(false)}
+        onConfirm={confirmCancellation}
         title="¿Cancelar Reserva?"
-        message={`Estás a punto de cancelar tu reserva para "${reservation.event.name}". Esta acción liberará tus entradas y no se puede deshacer.`}
+        message={`Estás a punto de cancelar tu reserva para "${reservation.event.name}".`}
       />
-      {/* Botón de regreso */}
+
       <div className="mb-6">
         <Link
           to="/dashboard"
@@ -79,8 +109,13 @@ const ReservationDetailPage = () => {
           <span className="mr-2">←</span> Volver a mis reservas
         </Link>
       </div>
-      {/* Contenedor estilo "Ticket" */}
-      <div className="bg-white rounded-xl shadow-2xl overflow-hidden border border-gray-200 relative">
+
+      {/* --- TICKET CONTAINER --- 
+          Asignamos la 'ref' aquí para capturar todo este bloque */}
+      <div
+        ref={ticketRef}
+        className="bg-white rounded-xl shadow-2xl overflow-hidden border border-gray-200 relative"
+      >
         <div className="bg-gradient-to-r from-blue-600 to-blue-800 p-6 text-white flex justify-between items-center">
           <div>
             <h1 className="text-2xl font-bold">{reservation.event.name}</h1>
@@ -155,16 +190,26 @@ const ReservationDetailPage = () => {
               </div>
             </div>
 
-            <div className="flex space-x-4">
+            {/* --- BOTONES ---
+                El atributo 'data-html2canvas-ignore' hace que estos botones NO salgan en el PDF */}
+            <div className="flex space-x-4" data-html2canvas-ignore="true">
               <button
-                className="px-6 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 transition font-medium"
-                disabled
-                title="Próximamente"
+                onClick={handleDownloadPDF}
+                disabled={isDownloading}
+                className="px-6 py-2 bg-blue-50 text-blue-700 border border-blue-200 rounded-lg hover:bg-blue-100 transition font-medium flex items-center"
               >
-                Descargar PDF
+                {isDownloading ? (
+                  <>
+                    <span className="animate-spin h-4 w-4 border-2 border-blue-600 border-t-transparent rounded-full mr-2"></span>
+                    Generando...
+                  </>
+                ) : (
+                  <>
+                    <span className="mr-2">⬇️</span> Descargar PDF
+                  </>
+                )}
               </button>
 
-              {/* 5. Actualizamos el onClick para usar handleCancelClick */}
               <button
                 onClick={handleCancelClick}
                 className="px-6 py-2 bg-red-50 text-red-600 border border-red-200 rounded-lg hover:bg-red-100 transition font-medium"
